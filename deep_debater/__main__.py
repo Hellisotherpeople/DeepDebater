@@ -289,7 +289,8 @@ def _cmd_tub(argv: list[str]):
     parser.add_argument("--target-cards", type=int, default=300, help="Target number of fully cut verbatim cards in the backfile (default: 300)")
     parser.add_argument("--harvest-docs", type=int, default=2500, help="Target harvested 2024-2026 corpus docs (default: 2500)")
     parser.add_argument("--max-articles", type=int, default=250, help="Max full-text articles to download/mine in this pass (default: 250)")
-    parser.add_argument("--workers", type=int, default=4, help="Concurrent cutting workers (default: 4; use 12-24 for cloud API)")
+    parser.add_argument("--workers", type=int, default=4, help="Concurrent cutting workers (default: 4; serialized automatically on local-mlx)")
+    parser.add_argument("--thorough", action="store_true", help="Use multi-pass LLM grammar audit per card (slower; default uses fast single-pass + 0.5ms linter)")
     parser.add_argument("--format", default="us_policy_hs", help="Format ID (determines language gate, default: us_policy_hs)")
     parser.add_argument("--output", default="output/tub", help="Output directory (stores live_cards.sqlite + backfile HTML/DOCX)")
     parser.add_argument("--export-top", type=int, default=100, help="Export top N cards to backfile_preview.html/.docx (default: 100)")
@@ -321,6 +322,7 @@ def _cmd_tub(argv: list[str]):
         harvest_docs=args.harvest_docs,
         max_articles_fetch=args.max_articles,
         workers=args.workers,
+        fast_mode=not args.thorough,
         on_event=_cb,
     )
     print(
