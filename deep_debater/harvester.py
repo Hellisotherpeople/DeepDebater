@@ -144,17 +144,17 @@ def score_source_quality(s: WebSource) -> float:
     score = 1.0
     blob = f"{s.url} {s.pdf_url} {s.source_name} {s.credentials}"
     if _HIGH_AUTHORITY_PATTERNS.search(blob):
-        score += 3.0
-    if s.source_type in ("arxiv", "gov", "worldbank", "eric", "pmc"):
         score += 2.0
-    elif s.source_type in ("openalex", "doaj", "hn", "news"):
+    if s.source_type in ("gov", "worldbank", "eric", "pmc", "openalex", "doaj"):
+        score += 1.8
+    elif s.source_type in ("arxiv", "hn", "news", "crossref"):
         score += 1.2
     if s.pdf_url:
-        score += 1.5
+        score += 0.8
     if (s.year or 0) >= 2026:
-        score += 1.0
+        score += 0.8
     elif (s.year or 0) >= 2025:
-        score += 0.6
+        score += 0.5
     if len(s.snippet or "") >= 250:
         score += 0.5
     return round(score, 2)
@@ -317,18 +317,47 @@ class CorpusStore:
                 (status, int(cards_cut), url),
             )
 
-    def iter_pending_fetch(self, limit: int = 300, min_year: int = 2024, language: str = "en") -> list[WebSource]:
-        """Return highest-authority un-fetched corpus docs prioritized for bulk full-article download."""
+    def iter_pending_fetch(
+        self,
+        limit: int = 300,
+        min_year: int = 2024,
+        language: str = "en",
+        topic: str = "",
+    ) -> list[WebSource]:
+        """Return topic-relevant, high-authority un-fetched corpus docs prioritized for full-article download."""
+        tokens = [
+            t for t in re.findall(r"[A-Za-z0-9]{3,}", topic or "")
+            if t.lower() not in {"resolved", "the", "that", "united", "states", "federal", "government", "should", "and", "for", "with", "all", "after"}
+        ]
+        fts_query = " OR ".join(f'"{t}"' for t in tokens[:10]) if tokens else ""
         with self._connect() as con:
-            rows = con.execute(
-                """
-                SELECT * FROM corpus_docs
-                WHERE fetch_status = 'pending' AND year >= ?
-                ORDER BY quality_score DESC, (pdf_url != '') DESC, year DESC, id ASC
-                LIMIT ?
-                """,
-                (min_year, limit * 2),
-            ).fetchall()
+            rows = []
+            if fts_query:
+                try:
+                    rows = con.execute(
+                        """
+                        SELECT d.* FROM corpus_fts f
+                        JOIN corpus_docs d ON d.id = f.rowid
+                        WHERE corpus_fts MATCH ? AND d.fetch_status = 'pending' AND d.year >= ?
+                        ORDER BY bm25(corpus_fts) - (d.quality_score * 0.4)
+                        LIMIT ?
+                        """,
+                        (fts_query, min_year, limit * 2),
+                    ).fetchall()
+                except sqlite3.OperationalError:
+                    rows = []
+            if len(rows) < limit:
+                extra = con.execute(
+                    """
+                    SELECT * FROM corpus_docs
+                    WHERE fetch_status = 'pending' AND year >= ?
+                    ORDER BY quality_score DESC, (pdf_url != '') DESC, year DESC, id ASC
+                    LIMIT ?
+                    """,
+                    (min_year, limit * 2),
+                ).fetchall()
+                seen = {r["url"] for r in rows}
+                rows.extend(r for r in extra if r["url"] not in seen)
         out: list[WebSource] = []
         for r in rows:
             if is_blocked_venue(r["url"], r["source_name"] or "", r["title"] or "", language=language):
@@ -338,19 +367,49 @@ class CorpusStore:
                 break
         return out
 
-    def iter_ready_to_cut(self, limit: int = 300, min_year: int = 2024, language: str = "en") -> list[WebSource]:
-        """Return fetched complete articles not yet card-cut, sorted by quality & depth."""
+    def iter_ready_to_cut(
+        self,
+        limit: int = 300,
+        min_year: int = 2024,
+        language: str = "en",
+        topic: str = "",
+    ) -> list[WebSource]:
+        """Return topic-relevant fetched complete articles not yet card-cut, sorted by BM25 relevance & depth."""
+        tokens = [
+            t for t in re.findall(r"[A-Za-z0-9]{3,}", topic or "")
+            if t.lower() not in {"resolved", "the", "that", "united", "states", "federal", "government", "should", "and", "for", "with", "all", "after"}
+        ]
+        fts_query = " OR ".join(f'"{t}"' for t in tokens[:10]) if tokens else ""
         with self._connect() as con:
-            rows = con.execute(
-                """
-                SELECT * FROM corpus_docs
-                WHERE fetch_status = 'fetched' AND cut_status = 'pending'
-                  AND length(full_text) >= 1600 AND year >= ?
-                ORDER BY quality_score DESC, length(full_text) DESC, year DESC
-                LIMIT ?
-                """,
-                (min_year, limit * 2),
-            ).fetchall()
+            rows = []
+            if fts_query:
+                try:
+                    rows = con.execute(
+                        """
+                        SELECT d.* FROM corpus_fts f
+                        JOIN corpus_docs d ON d.id = f.rowid
+                        WHERE corpus_fts MATCH ? AND d.fetch_status = 'fetched' AND d.cut_status = 'pending'
+                          AND length(d.full_text) >= 1600 AND d.year >= ?
+                        ORDER BY bm25(corpus_fts) - (d.quality_score * 0.4)
+                        LIMIT ?
+                        """,
+                        (fts_query, min_year, limit * 2),
+                    ).fetchall()
+                except sqlite3.OperationalError:
+                    rows = []
+            if len(rows) < limit:
+                extra = con.execute(
+                    """
+                    SELECT * FROM corpus_docs
+                    WHERE fetch_status = 'fetched' AND cut_status = 'pending'
+                      AND length(full_text) >= 1600 AND year >= ?
+                    ORDER BY quality_score DESC, length(full_text) DESC, year DESC
+                    LIMIT ?
+                    """,
+                    (min_year, limit * 2),
+                ).fetchall()
+                seen = {r["url"] for r in rows}
+                rows.extend(r for r in extra if r["url"] not in seen)
         out: list[WebSource] = []
         for r in rows:
             if is_blocked_venue(r["url"], r["source_name"] or "", r["title"] or "", language=language):
@@ -952,6 +1011,7 @@ def fetch_corpus_full_texts(
     config: DebateConfig,
     *,
     store: CorpusStore | None = None,
+    topic: str = "",
     max_articles: int = 300,
     workers: int = 20,
     on_event: Callable | None = None,
@@ -965,7 +1025,7 @@ def fetch_corpus_full_texts(
 
     cstore = store or CorpusStore(config.live_cache_path)
     lang = config.debate_format.language
-    pending = cstore.iter_pending_fetch(limit=max_articles, min_year=config.min_evidence_year, language=lang)
+    pending = cstore.iter_pending_fetch(limit=max_articles, min_year=config.min_evidence_year, language=lang, topic=topic)
     if not pending:
         return {"attempted": 0, "fetched": 0, "failed": 0, **cstore.fetch_stats()}
 

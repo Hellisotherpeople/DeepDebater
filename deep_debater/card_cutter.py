@@ -2743,23 +2743,26 @@ class CardCutter:
         if cstore.count() < harvest_docs:
             harvest_topic_corpus(self.config, topic, store=cstore, target_docs=harvest_docs, on_event=on_event)
 
-        # Step 2: Bulk-download complete full articles into SQLite if we need more ready-to-cut docs
+        # Step 2: Bulk-download complete full articles prioritized by topic BM25 relevance
         lang = self.config.debate_format.language
-        ready = cstore.iter_ready_to_cut(limit=max_articles_fetch, min_year=self.config.min_evidence_year, language=lang)
+        ready = cstore.iter_ready_to_cut(limit=max_articles_fetch, min_year=self.config.min_evidence_year, language=lang, topic=topic)
         if len(ready) < min(max_articles_fetch, max(30, target_cards // 3)):
             fetch_corpus_full_texts(
                 self.config,
                 store=cstore,
+                topic=topic,
                 max_articles=max_articles_fetch,
                 workers=20,
                 on_event=on_event,
             )
-            ready = cstore.iter_ready_to_cut(limit=max_articles_fetch, min_year=self.config.min_evidence_year, language=lang)
+            ready = cstore.iter_ready_to_cut(limit=max_articles_fetch, min_year=self.config.min_evidence_year, language=lang, topic=topic)
 
         if not ready:
             return {"total_cards": self.store.count(), "newly_cut": 0, **self.store.stats_by_side_role()}
 
-        cut_workers = max(1, workers or self.config.card_cut_workers)
+        # On single-threaded local MLX servers, keep workers=1 so Metal generation never crashes
+        default_w = 1 if self.config.provider == "local-mlx" else (workers or self.config.card_cut_workers)
+        cut_workers = 1 if self.config.provider == "local-mlx" else max(1, default_w)
         if on_event:
             on_event({
                 "type": "step",
