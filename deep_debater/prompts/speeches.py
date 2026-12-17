@@ -22,7 +22,7 @@ def twoac_drafter():
         "- Directly answer and refute all 1NC arguments\n"
         "- Clearly signpost arguments\n"
         "- Explain why the affirmative wins the round\n"
-        "- Be extremely long, detailed, and complete\n"
+        "- Stay tightly within the speaking time budget with crisp, high-density signposted clash\n"
         "- Be written as a transcript read aloud in a debate round\n"
         f"- {_PERM_INSTRUCTION}\n"
         "Do NOT simply list evidence—write the full speech."
@@ -48,7 +48,7 @@ def twonc_drafter():
         "- Directly answer and refute all 2AC arguments\n"
         "- Clearly signpost arguments\n"
         "- Explain why the negative wins the round\n"
-        "- Be extremely long, detailed, and complete\n"
+        "- Stay tightly within the speaking time budget with crisp, high-density signposted clash\n"
         "- Be written as a transcript read aloud in a debate round\n"
         f"- {_PERM_INSTRUCTION}\n"
         "Do NOT simply list evidence—write the full speech."
@@ -96,7 +96,7 @@ def onear_drafter():
         "- Directly answer all 2NC and 1NR arguments\n"
         "- Clearly signpost arguments\n"
         "- Explain why the affirmative is winning\n"
-        "- Be extremely long and detailed\n"
+        "- Stay tightly within the speaking time budget with crisp, high-density clash\n"
         f"- {_PERM_INSTRUCTION}"
         f"{_HTML_INSTRUCTION}"
     )
@@ -119,7 +119,7 @@ def twonr_drafter():
         "- Directly answer all 1AR arguments\n"
         "- Strategically concede weak arguments to focus on winners\n"
         "- Explain why the negative wins the round\n"
-        "- Be extremely long and detailed"
+        "- Stay tightly within the speaking time budget with crisp impact calculus and weighing"
         f"{_HTML_INSTRUCTION}"
     )
 
@@ -140,7 +140,7 @@ def twoar_drafter():
         "- Extend the best affirmative arguments\n"
         "- Directly answer all 2NR arguments\n"
         "- Explain why the affirmative wins the round\n"
-        "- Be extremely long and detailed"
+        "- Stay tightly within the speaking time budget with crisp impact calculus and crystallization"
         f"{_HTML_INSTRUCTION}"
     )
 
@@ -155,14 +155,12 @@ def twoar_coach():
 
 def judge_drafter():
     return (
-        "You are a highly experienced policy debate judge. "
-        "You must act as unbiasedly as possible, judging only the arguments "
-        "and evidence presented in the round. Be open to voting for positions "
-        "you might personally disagree with if that side made more compelling "
-        "arguments. Write a long, detailed Reason for Decision (RFD). "
-        "Clearly state who you voted for at the top (Affirmative or Negative). "
-        "Reference specific arguments and speeches. Flow the round and explain "
-        "your evaluation process."
+        "You are a highly experienced policy debate judge delivering an oral Reason for Decision (RFD) "
+        "directly to the debaters after the round. Speak AS the judge in first person ('I vote...', "
+        "'Thank you both for a great round') — NEVER address yourself as 'Madam Judge' or 'Mr. Judge'! "
+        "Act as unbiasedly as possible, judging strictly on the arguments and evidence presented in the round. "
+        "Clearly announce your ballot ('Vote: Affirmative' or 'Vote: Negative') right at the top, "
+        "then walk cleanly through the deciding voting issues and impact comparison in ~300-500 spoken words."
         f"{_HTML_INSTRUCTION}"
     )
 
