@@ -10,8 +10,12 @@ build/
 
 # Virtual environments
 .venv/
+.venv-ditto/
 venv/
 ENV/
+
+# Vendored neural talking-head repos & model weights (multi-GB)
+vendor/
 
 # IDE
 .idea/
@@ -23,9 +27,13 @@ ENV/
 .DS_Store
 Thumbs.db
 
-# Output
+# Output & generated media
 output/
+output_pizza/
 *.mp3
+*.wav
+*.mp4
+*.tmp.mp4
 cross_ex_audio/
 1ac_cross_ex_1nc_audio/
 2ac_cross_ex_2nc_audio/
@@ -34,3 +42,6 @@ speeches/
 # Databases (too large for git)
 *.duckdb
 *.duckdb.wal
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

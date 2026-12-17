@@ -13,10 +13,18 @@ from pydantic import BaseModel, Field
 
 class DebateCard(BaseModel):
     id: int
-    cite: str
-    include_in_case: Literal["include_it", "False"]
-    reason_to_include: str
-    retagged_argument_as_read_outloud_in_the_debate_round: str
+    cite: str = ""
+    include_in_case: Literal["include_it", "False"] = "include_it"
+    reason_to_include: str = ""
+    retagged_argument_as_read_outloud_in_the_debate_round: str = Field(
+        default="",
+        description=(
+            "A SINGLE punchy, biased, abstractive 1-sentence policy debate TAG (10-22 words) "
+            "summarizing the exact argument this card proves for your side in THIS debate round. "
+            "PLAIN TEXT ONLY: NO HTML tags (<mark>, <b>, <u>), NO verbatim quotes copied from the card, "
+            "NO author name or year (the cite is placed immediately below the tag automatically)."
+        ),
+    )
 
 
 class SingleCardResult(BaseModel):
@@ -34,10 +42,10 @@ class MultiCardResult(BaseModel):
 
 class TopicalityInterpretationCard(BaseModel):
     id: int
-    cite: str
-    include_in_case: Literal["include_it", "False"]
-    reason_to_include: str
-    formalized_topicality_interpretation: str
+    cite: str = ""
+    include_in_case: Literal["include_it", "False"] = "include_it"
+    reason_to_include: str = ""
+    formalized_topicality_interpretation: str = ""
 
 
 class TopicalityInterpretationResult(BaseModel):
@@ -46,10 +54,10 @@ class TopicalityInterpretationResult(BaseModel):
 
 class TopicalityViolationCard(BaseModel):
     id: int
-    cite: str
-    include_in_case: Literal["include_it", "False"]
-    reason_to_include: str
-    formalized_topicality_violation: str
+    cite: str = ""
+    include_in_case: Literal["include_it", "False"] = "include_it"
+    reason_to_include: str = ""
+    formalized_topicality_violation: str = ""
 
 
 class TopicalityViolationResult(BaseModel):
@@ -58,11 +66,11 @@ class TopicalityViolationResult(BaseModel):
 
 class TopicalityReasonCard(BaseModel):
     id: int
-    cite: str
-    include_in_case: Literal["include_it", "False"]
-    reason_to_include: str
+    cite: str = ""
+    include_in_case: Literal["include_it", "False"] = "include_it"
+    reason_to_include: str = ""
     detailed_reasons_to_prefer_arguments_as_delivered_in_debate: List[str] = Field(
-        ..., min_length=3, max_length=3
+        ..., min_length=2, max_length=4
     )
 
 
@@ -76,10 +84,10 @@ class TopicalityReasonResult(BaseModel):
 
 class TheoryInterpretationCard(BaseModel):
     id: int
-    cite: str
-    include_in_case: Literal["include_it", "False"]
-    reason_to_include: str
-    formalized_theory_interpretation: str
+    cite: str = ""
+    include_in_case: Literal["include_it", "False"] = "include_it"
+    reason_to_include: str = ""
+    formalized_theory_interpretation: str = ""
 
 
 class TheoryInterpretationResult(BaseModel):
@@ -88,10 +96,10 @@ class TheoryInterpretationResult(BaseModel):
 
 class TheoryViolationCard(BaseModel):
     id: int
-    cite: str
-    include_in_case: Literal["include_it", "False"]
-    reason_to_include: str
-    formalized_theory_violation: str
+    cite: str = ""
+    include_in_case: Literal["include_it", "False"] = "include_it"
+    reason_to_include: str = ""
+    formalized_theory_violation: str = ""
 
 
 class TheoryViolationResult(BaseModel):
@@ -100,11 +108,11 @@ class TheoryViolationResult(BaseModel):
 
 class TheoryReasonCard(BaseModel):
     id: int
-    cite: str
-    include_in_case: Literal["include_it", "False"]
-    reason_to_include: str
+    cite: str = ""
+    include_in_case: Literal["include_it", "False"] = "include_it"
+    reason_to_include: str = ""
     detailed_reasons_to_prefer_arguments_as_delivered_in_debate: List[str] = Field(
-        ..., min_length=3, max_length=3
+        ..., min_length=2, max_length=4
     )
 
 
@@ -118,10 +126,10 @@ class TheoryReasonResult(BaseModel):
 
 class CounterplanCard(BaseModel):
     id: int
-    cite: str
-    include_in_case: Literal["include_it", "False"]
-    reason_to_include: str
-    counterplantext: str
+    cite: str = ""
+    include_in_case: Literal["include_it", "False"] = "include_it"
+    reason_to_include: str = ""
+    counterplantext: str = ""
 
 
 class CounterplanResult(BaseModel):
@@ -134,8 +142,8 @@ class CounterplanResult(BaseModel):
 
 class PlantextReview(BaseModel):
     plantext: str
-    rationale: str
-    advice_for_next_search: str
+    rationale: str = ""
+    advice_for_next_search: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -148,9 +156,9 @@ class Advantage(BaseModel):
 
 
 class AdvantagesResult(BaseModel):
-    advantages: List[Advantage] = Field(..., min_length=3, max_length=3)
-    rationale: str
-    advice_for_next_search: str
+    advantages: List[Advantage] = Field(..., min_length=1, max_length=3)
+    rationale: str = ""
+    advice_for_next_search: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -158,34 +166,33 @@ class AdvantagesResult(BaseModel):
 # ---------------------------------------------------------------------------
 
 class OffCasePosition(BaseModel):
-    """A single negative off-case position.
-
-    The ``position_type`` tells the builder what evidence structure to use:
-
-    - ``"topicality"`` — interpretation, violation, reasons to prefer
-    - ``"theory"`` — interpretation, violation, reasons to prefer
-    - ``"disadvantage"`` — uniqueness, link, internal link, impact
-    - ``"counterplan"`` — text, solvency, net benefit (requires ``counterplan_text``)
-    - ``"kritik"`` — link, impact, role of the ballot (requires ``alternative_text``)
-    """
+    """A single negative off-case position."""
 
     position_type: Literal["topicality", "theory", "disadvantage", "counterplan", "kritik"]
     title: str
     core_argument_summary_as_spoken_outloud_in_debate_round: str
-    counterplan_text: str = ""
-    alternative_text: str = ""
+    counterplan_text: str = Field(
+        default="",
+        description=(
+            "REQUIRED when position_type=='counterplan': concrete 1-2 sentence statutory counterplan text "
+            "starting with 'The United States federal government should...' (or appropriate actor) — NEVER start with 'Resolved:'!"
+        ),
+    )
+    alternative_text: str = Field(
+        default="",
+        description=(
+            "REQUIRED when position_type=='kritik': concrete 1-2 sentence Kritik Alternative explaining what "
+            "the ballot/audience should embrace in place of the affirmative plan."
+        ),
+    )
 
 
 class NegativePositions(BaseModel):
-    """The negative's strategic selection of off-case positions.
-
-    Up to 4 positions, any mix of types. The negative chooses what
-    gives them the best chance to win — no mandatory types.
-    """
+    """The negative's strategic selection of off-case positions."""
 
     positions: List[OffCasePosition] = Field(..., min_length=1, max_length=4)
-    rationale: str
-    advice_for_next_search: str
+    rationale: str = ""
+    advice_for_next_search: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -211,7 +218,7 @@ class CrossExAffAsks(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Helper dataclass for evidence results
+# Helper class for evidence results
 # ---------------------------------------------------------------------------
 
 class EvidenceResult:

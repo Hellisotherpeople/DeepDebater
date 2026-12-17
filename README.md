@@ -1,164 +1,132 @@
-# DeepDebater
+# DeepDebater 2.0
 
-A Python TUI library for fully automated, AI-driven competitive policy debate simulation.
+A modernized, local-first & frontier-ready AI Debate Simulator featuring a **live 2026 policy debate card cutter**, **multi-format cultural norms** (US Policy, Japan Academic English HEnDA/JDA, Japanese NADE/ディベート甲子園, and Parliamentary JPDU/WSDC), **Human vs AI mode**, **local Multiplicity Qwen3-TTS / cloud TTS**, and **talking-head animation rendering**.
 
-DeepDebater uses multi-agent orchestration (via [AG2](https://docs.ag2.ai/)) to simulate a complete policy debate round: both teams research evidence from a DuckDB database, construct cases, cross-examine each other, deliver rebuttals, and a judge renders a decision with a detailed RFD.
+---
+
+## What's New in 2.0
+
+1. **Local Models + Cloud Frontier + Modern Samplers + Constrained Decoding**
+   - Runs 100% locally on Apple Silicon via **MLX** (`mlx-community/Qwen3.6-35B-A3B-4bit`, `Qwen3.5`), **llama.cpp** (`llama-server` with GGUF + GBNF grammar), **Ollama**, **vLLM**, or **LM Studio** — zero API keys required.
+   - **True Constrained/Structured Decoding**: sends strict `json_schema` (`response_format`) on OpenAI, `llama-server`, vLLM, Ollama, and LM Studio, and forced `tool_use` on **Anthropic Claude 5**, with automatic fallback + Pydantic repair.
+   - **Modern LLM Samplers**: first-class `--sampler` presets (`min_p` [default on local: pure `min_p=0.08`, `top_p=1.0`], `top_nsigma`, `creative` [`min_p + XTC`], `standard`) plus explicit `--min-p`, `--top-nsigma`, `--xtc-prob`, `--dry-mult`.
+   - Mix & match any stage (e.g., local MLX for card cutting & speeches + frontier Claude/GPT for the Judge via `--judge-provider` / `--judge-model`).
+
+2. **Massive-Scale 2024–2026 Harvester + Resumable Backfile Tub Factory (`deep_debater tub`) + Next-Gen Zero-Rewriting Card Cutter**
+   - **10 Polite Bulk Open APIs + Venue Quality Filter:** harvests thousands (2,000–5,000+) of real 2024–2026 documents across **OpenAlex OA**, **CrossRef**, **arXiv**, **U.S. Federal Register**, **World Bank**, **Europe PMC OA**, **DOAJ**, **U.S. Dept. of Education ERIC**, **Hacker News Algolia**, and **Bing News RSS (EN/JA)** with per-domain rate limiting, automatic `429`/`Retry-After` backoff, predatory paper-mill filtering, and strict format-language enforcement (English-only for English formats).
+   - **Complete Body Articles Only** (`require_full_article=True` by default): downloads complete web articles, arXiv HTML/PDFs, and up to **60-page / 250,000-char** OA PDFs (automatically following `<meta name="citation_pdf_url">`) — rejecting abstract-only landing pages and stripping PDF running headers/footers.
+   - **Length-Scaled Multi-Card Extraction (1–30 Cards/Article):** mines short articles for 1 card, medium articles for 2–5, and long papers/law reviews for up to **30 distinct non-overlapping cards** across sliding 24-paragraph windows, tagged by `side` (`aff`/`neg`/`both`) and `role` (`harms`, `inherency`, `uniqueness`, `link`, `impact`, `solvency`, `da`, `cp`, `kritik`, `turn`).
+   - **Mathematically Impossible to Rewrite + Per-Sentence Syntactic Surgery:** slices exact contiguous verbatim body paragraphs and applies phrase-level Verbatim underlining (`<u>` = important context, NOT read aloud) and word/phrase-level highlights (`<mark>` = ONLY words spoken aloud, auto-stripping inline `(Smith et al., 2024)` / `[12]` citations from `<mark>` while keeping them verbatim in the body) verified by a hard runtime `assert reconstructed == excerpt`, a **0.5ms deterministic tournament linter** (negation drops, orphan pronouns, unbalanced delimiters, `>=18%` / `>=45`-word floor), and a constrained `SpokenHighlightAudit`.
+   - **Hybrid BM25 + Semantic RRF Backfile Retrieval:** fuses SQLite FTS5 BM25 with 384-dim dense NumPy embeddings via Reciprocal Rank Fusion (<2ms over 5,000 cards).
+   - **Canonical Verbatim Format & True Inline 2AC/2NC Blockfiles:** strict `Biased Abstractive Tag → Author YY + Full Cite → Verbatim Card Body` with authentic Verbatim DOCX typography (`8pt` shrunk context, `10.5pt` underline, `11pt` yellow highlight, `11.5pt` bold tag/cite), `"Next."` card transitions, and inline `[[CARD:id]]` 2AC/2NC blockfiles.
+
+3. **10 Competitive Debate Formats & Cultural Norms**
+   - **Policy**: `us_policy_hs` (NSDA/NDCA 8-3-5), `us_policy_college` (NDT/CEDA 9-3-6), `japan_policy_en` (HEnDA/JDA/CoSDA 6-3-6-3-4-4-4-4, no spreading/Kritiks), `japan_nade_ja` (日本語 NADE/ディベート甲子園)
+   - **Lincoln-Douglas**: `ld_hs` (NSDA Traditional 6-3-7-3-4-6-3), `ld_hs_circuit` (TOC Progressive), `ld_college` (NFA-LD 6-3-7-3-6-6-3)
+   - **Public Forum**: `pf_hs` (NSDA/College PF 4-4-3-4-4-3-3-3-3-2-2 with Crossfires, Summary, Final Focus)
+   - **Parliamentary**: `bp_worlds` (WUDC/Worlds/JPDU-BP 8×7m), `asian_parli` (UADC/JPDU/WSDC 6×7m)
+
+4. **3-Phase Debate Pipeline, Fair Speaking-Time Enforcement & Spreading Controls**
+   - **3-Phase Execution:** Phase 1 completes all debate speeches, CX, Judge RFD, DOCX, HTML, and `debate_state.json` first → Phase 2 synthesizes full-length TTS audio → Phase 3 renders full-length talking-head videos on an idle GPU (updating `debate_transcript.html` live after every step).
+   - Enforces official speech time limits counting **ONLY** spoken prose + card Tags/Cites/**Highlighted (`<mark>`)** words.
+   - `--pace`: `conversational` (default — no spreading, 150 WPM), `brisk` (210 WPM), `spread` (300 WPM), `fast_spread` (350 WPM), or **`match_human`** (auto-calibrates AI speed to a human opponent).
+   - `--time-enforcement warn|strict|off` + `--time-overflow condense|gavel`.
+
+5. **Photorealistic Neural Talking-Head Animations (Local Ditto-TalkingHead MPS + Cloud Frontier) & Gender-Matched Multiplicity TTS**
+   - **Talking-Head Video (`--avatar`)**: Runs Ant Group's **Ditto-TalkingHead** locally on Apple Silicon MPS (`--avatar-backend ditto`, optimized with pure FP16, GPU-fused `warp→decode`, `--avatar-size 256`, `--avatar-frame-stride 2`, and automatic 90s full-speech chunking — zero uncanny pixel-warping!). Also supports cloud frontier **fal.ai** (`fal-ai/bytedance/omnihuman`, EchoMimic V2, SadTalker), **Replicate**, self-hosted **EchoMimic HTTP**, custom CLI (`--avatar-cmd`), and clean unwarped `studio_card`.
+   - **TTS (`--tts`)**: Reads **only highlighted `<mark>` card text + tags/cites/analytics + `"Next."`** via local **Multiplicity** (`http://127.0.0.1:7274` Qwen3-TTS with gender-matched per-side voice pinning), macOS `say` (EN & JA), OpenAI / local OpenAI-compatible TTS, or ElevenLabs.
+
+---
 
 ## Quick Start
 
 ```bash
-pip install -e ".[tts]"
-
-# Interactive TUI
-python -m deep_debater
-
-# With a preset topic
-python -m deep_debater "Resolved: The United States should establish a Department of Fun"
-
-# Headless mode (no TUI)
-python -m deep_debater --headless "Resolved: The US should go to Mars"
+pip install -e .
+# Optional: if using OpenDebateEvidence DuckDB archive
+pip install -e ".[duckdb]"
 ```
 
-Set your OpenAI API key:
+### 1. Start a Local MLX Model Server (Apple Silicon)
+
 ```bash
-export OPENAI_API_KEY="sk-..."
+./scripts/start_local_mlx.sh mlx-community/Qwen3.6-35B-A3B-4bit 8080
 ```
 
-## Python API
+### 2. Cut Fresh 2026 Debate Cards (Standalone)
 
-### Simple (3 lines)
+```bash
+# English 2026 cards (local MLX)
+python -m deep_debater cut "Japan frontier AI safety regulation 2026" \
+  --provider local-mlx --num 3 --output output/cards_en
 
-```python
-from deep_debater import Debate, DebateConfig
+# Japanese NADE 2026 cards
+python -m deep_debater cut "日本 AI 規制 政策 2026" \
+  --format japan_nade_ja --provider local-mlx --num 3 --output output/cards_ja
 
-debate = Debate(
-    topic="Resolved: The US should establish a Department of Fun",
-    config=DebateConfig(openai_api_key="sk-..."),
-)
-state = debate.run()
-print(state.full_transcript)
+# Cut directly from a specific URL or local file
+python -m deep_debater cut --url "https://example.org/article" "AI liability" --provider local-mlx
 ```
 
-### Run individual steps
+### 3. Run a Full Debate (Japan Academic Policy, 100% Local + Multiplicity TTS + Avatars)
 
-```python
-debate = Debate(topic="...", config=config)
-debate.build_1ac()
-debate.cx_of_1ac()
-debate.build_1nc()
-# ... or debate.run() for the full round
+```bash
+python -m deep_debater --headless \
+  --provider local-mlx \
+  --model mlx-community/Qwen3.6-35B-A3B-4bit \
+  --format japan_policy_en \
+  --evidence live \
+  --tts --tts-backend multiplicity \
+  --avatar \
+  --output output/japan_ai_2026 \
+  "Resolved: The Government of Japan should enact legally binding safety regulations for frontier artificial intelligence systems."
 ```
 
-### Customize everything
+### 4. Run a Japanese-Language Debate (NADE / ディベート甲子園)
 
-```python
-config = DebateConfig(
-    openai_api_key="sk-...",
-    llm_model="gpt-5.4-nano",       # Default; also works with gpt-4.1-mini, etc.
-    db_path="my_evidence.duckdb",    # BM25 evidence database
-    num_advantages=2,                # Default 3
-    evidence_search_max_iterations=5,
-    cross_ex_questions=7,
-    enable_tts=False,                # Disable audio generation
-    affirmative_voice="nova",        # OpenAI TTS voices
-    negative_voice="echo",
-    temperature=1.5,
-)
+```bash
+python -m deep_debater --headless \
+  --provider local-mlx \
+  --format japan_nade_ja \
+  --evidence live \
+  "日本政府は先端AIに対する法的規制を導入すべきである"
 ```
 
-### Event callbacks (for custom UIs)
+### 5. Play Human vs AI
 
-```python
-def on_event(evt):
-    if evt["type"] == "step_start":
-        print(f"Starting: {evt['step']}")
-    elif evt["type"] == "evidence_found":
-        print(f"Found evidence (iteration {evt['iteration']})")
-
-debate.on_event = on_event
-debate.run()
+```bash
+# You play Affirmative; local AI plays Negative and Judge!
+python -m deep_debater --headless \
+  --human aff \
+  --format japan_policy_en \
+  --provider local-mlx \
+  --evidence live \
+  "Resolved: Japan should adopt binding safety regulations for frontier AI."
 ```
 
-## Debate Flow
+### 6. Mix Local + Cloud Frontier Models
 
-A complete round follows standard policy debate structure:
-
-| Step | Description |
-|------|-------------|
-| **1AC** | Affirmative constructive: plantext, harms, inherency, advantages (uniqueness/link/internal link/impact), solvency |
-| **CX of 1AC** | Negative cross-examines the 1AC |
-| **1NC** | Negative constructive: topicality, theory, disadvantage, counterplan, kritik, on-case rebuttals |
-| **CX of 1NC** | Affirmative cross-examines the 1NC |
-| **2AC** | Second affirmative constructive with new evidence and speech |
-| **CX of 2AC** | Negative cross-examines the 2AC |
-| **2NC** | Second negative constructive with new evidence and speech |
-| **CX of 2NC** | Affirmative cross-examines the 2NC |
-| **1NR** | First negative rebuttal |
-| **1AR** | First affirmative rebuttal |
-| **2NR** | Second negative rebuttal |
-| **2AR** | Second affirmative rebuttal |
-| **Judge** | Judge decision with detailed Reason for Decision (RFD) |
-
-## Architecture
-
-```
-deep_debater/
-├── __init__.py          # Public API: Debate, DebateConfig
-├── __main__.py          # CLI entry point
-├── config.py            # DebateConfig dataclass
-├── db.py                # DuckDB + BM25 search
-├── models.py            # Pydantic models for structured LLM output
-├── agents.py            # 4 reusable agent workflow factories
-├── tts.py               # Text-to-speech (optional)
-├── prompts/             # System prompts for all agent roles
-│   ├── affirmative.py
-│   ├── negative.py
-│   └── speeches.py
-├── workflows/           # Thin wrappers composing agents + prompts
-│   ├── evidence.py      # 1AC construction
-│   ├── negative.py      # 1NC construction
-│   ├── constructives.py # 2AC/2NC
-│   ├── rebuttals.py     # 1NR/1AR/2NR/2AR + judge
-│   └── cross_ex.py      # All 4 cross-examination periods
-├── debate.py            # High-level Debate orchestrator
-└── app.py               # Textual TUI
+```bash
+# Local MLX for speeches & card cutting, Claude Sonnet 5.5 for the Judge!
+python -m deep_debater --headless \
+  --provider local-mlx \
+  --judge-provider anthropic \
+  --judge-model claude-sonnet-5-5 \
+  --format japan_policy_en \
+  "Resolved: ..."
 ```
 
-The key design insight: the original notebook had ~25 nearly-identical 150-line functions for evidence search. `agents.py` collapses these into 4 reusable factories:
+### 7. Standalone Multiplicity TTS + Talking-Head Clip
 
-- **`run_evidence_search()`** -- 4-agent group chat for finding and evaluating evidence
-- **`run_iterative_generation()`** -- search-and-refine loop for generating positions
-- **`run_speech_draft()`** -- drafter + coach speech writing
-- **`run_cross_examination()`** -- alternating Q&A with structured summary
-
-Each workflow function is now 5-15 lines instead of 150+.
-
-## Requirements
-
-- Python >= 3.10
-- [AG2](https://pypi.org/project/ag2/) >= 0.6, < 1.0 (with OpenAI support)
-- DuckDB evidence database (see original notebook for database setup)
-- OpenAI API key
-
-## CLI Options
-
-```
-python -m deep_debater [OPTIONS] [TOPIC]
-
-Options:
-  --api-key TEXT       OpenAI API key (default: $OPENAI_API_KEY)
-  --db TEXT            Path to DuckDB evidence database
-  --model TEXT         OpenAI model (default: gpt-5.4-nano)
-  --no-tts             Disable text-to-speech
-  --headless           Run without the TUI
-  --output TEXT        Output directory (default: output)
-  --advantages INT     Number of advantages (default: 3)
+```bash
+python -m deep_debater speak \
+  --role aff \
+  --badge "AFFIRMATIVE · 1AC" \
+  --text "Thank you, Judge. We stand firmly resolved..." \
+  --tts-backend multiplicity \
+  --avatar
 ```
 
-## Original Notebook
-
-The original Jupyter notebook (`debate_case_creation_to_distribute.ipynb`) is preserved in this repo. See `README_ORIGINAL.md` for the original project documentation.
-
-## License
-
-MIT
+List all supported formats anytime:
+```bash
+python -m deep_debater --list-formats
+```

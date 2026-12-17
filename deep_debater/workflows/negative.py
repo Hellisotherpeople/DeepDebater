@@ -1,13 +1,13 @@
-"""1NC construction: strategically chosen off-case positions + on-case rebuttals."""
+"""1NC construction: format-aware off-case positions + on-case rebuttals."""
 
 from __future__ import annotations
 
-import json
 from typing import Callable
 
 from deep_debater.agents import run_evidence_search, run_iterative_generation
+from deep_debater.card_format import normalize_counterplan_text, render_debate_card
 from deep_debater.config import DebateConfig
-from deep_debater.db import get_document_by_id
+from deep_debater.db import HybridEvidenceEngine
 from deep_debater.models import (
     CounterplanResult,
     EvidenceResult,
@@ -23,38 +23,73 @@ from deep_debater.models import (
 from deep_debater.prompts import negative as prompts
 
 
-def _parse_card(config, result, key="retagged_argument_as_read_outloud_in_the_debate_round"):
+def _parse_card(
+    engine: HybridEvidenceEngine,
+    result: dict,
+    key: str = "retagged_argument_as_read_outloud_in_the_debate_round",
+) -> EvidenceResult:
     card = result["cards"][0]
-    doc = get_document_by_id(config.db_path, card["id"])
-    return EvidenceResult(doc=doc, argument=card.get(key, ""), card_id=card["id"])
+    doc = engine.get_card(int(card["id"]))
+    if doc is None:
+        doc = {
+            "id": card["id"],
+            "tag": card.get("cite", "Evidence"),
+            "fullcite": card.get("cite", ""),
+            "markup": f"<p><strong>{card.get('cite', '')}</strong></p>",
+        }
+    return EvidenceResult(doc=doc, argument=card.get(key, ""), card_id=int(card["id"]))
 
 
-def _neg_ctx(debate_case, neg_html, extra=""):
-    return f"{debate_case}\n\n{neg_html}\n\nAssume that the current year is 2022.\n{extra}"
+def _neg_ctx(config: DebateConfig, debate_case: str, neg_html: str, extra: str = "") -> str:
+    return (
+        f"{debate_case}\n\n{neg_html}\n\n"
+        f"Current year: {config.current_year}.\n{extra}"
+    )
 
 
 # ---------------------------------------------------------------------------
-# Off-case generation
+# Off-case generation (respects active DebateFormat.allowed_offcase_types!)
 # ---------------------------------------------------------------------------
 
-def generate_negative_offcase(config, debate_case, on_event=None) -> dict:
+def generate_negative_offcase(
+    config: DebateConfig,
+    debate_case: str,
+    on_event: Callable | None = None,
+    engine: HybridEvidenceEngine | None = None,
+) -> dict:
+    fmt = config.debate_format
+    allowed = ", ".join(fmt.allowed_offcase_types)
+    max_pos = 2 if (fmt.id in ("japan_policy_en", "japan_nade_ja") or config.pace == "conversational") else 4
     result = run_iterative_generation(
         config=config,
         generator_prompt=prompts.neg_offcase_generator(),
         reviewer_prompt=prompts.neg_offcase_reviewer(),
         context_message=(
-            f"Given the following affirmative debate case, choose 1-4 off-case "
+            f"Current year: {config.current_year}.\n"
+            f"ALLOWED position_type values for this format ({fmt.name}): [{allowed}].\n"
+            f"Do NOT choose any position_type outside [{allowed}].\n"
+            f"Given the following affirmative debate case, choose 1-{max_pos} strong off-case "
             f"positions that give the negative the best chance to win.\n{debate_case}"
         ),
         response_model=NegativePositions,
-        max_iterations=3,
+        max_iterations=2,
         on_event=on_event,
+        evidence_engine=engine,
     )
+    # Enforce format constraints programmatically as well
+    allowed_set = set(fmt.allowed_offcase_types)
+    filtered = [p for p in result.get("positions", []) if p.get("position_type") in allowed_set]
+    if not filtered:
+        # Fallback to first position coerced to disadvantage if model slipped
+        if result.get("positions"):
+            pos = dict(result["positions"][0])
+            pos["position_type"] = "disadvantage"
+            filtered = [pos]
+    result["positions"] = filtered[:max_pos]
     return result
 
 
 def extract_titles(negative_case: dict) -> list[str]:
-    """Extract position titles from a NegativePositions dict."""
     return [p["title"] for p in negative_case.get("positions", [])]
 
 
@@ -62,57 +97,65 @@ def extract_titles(negative_case: dict) -> list[str]:
 # Topicality evidence builders
 # ---------------------------------------------------------------------------
 
-def add_topicality_interpretation(config, debate_case, neg_html, on_event=None):
+def add_topicality_interpretation(config, debate_case, neg_html, on_event=None, engine=None, used_ids=None):
+    eng = engine or HybridEvidenceEngine(config)
     result = run_evidence_search(
         config=config,
         evaluator_prompt=prompts.topicality_interpretation_evaluator(),
         eval_agent_prompt=prompts.topicality_interpretation_eval(),
-        context_message=_neg_ctx(debate_case, neg_html,
+        context_message=_neg_ctx(config, debate_case, neg_html,
             "Formulate a formalized topicality interpretation and find supporting evidence."),
         response_model=TopicalityInterpretationResult,
+        max_iterations=config.evidence_search_max_iterations,
         on_event=on_event,
+        evidence_engine=eng,
+        used_card_ids=used_ids,
     )
     card = result["cards"][0]
     interp = card.get("formalized_topicality_interpretation", "")
-    doc = get_document_by_id(config.db_path, card["id"])
-    neg_html += (
-        f"\n<h2>Topicality Interpretation and Evidence</h2>"
-        f"\n<div><p>{interp}</p></div>"
-        f"\n<div><p>{doc['markup']}</p></div>"
-    )
+    doc = eng.get_card(int(card["id"])) or {"markup": "", "cite": card.get("cite", "")}
+    neg_html += render_debate_card(doc, interp)
     return neg_html, interp, doc
 
 
-def add_topicality_violation(config, debate_case, neg_html, on_event=None):
+def add_topicality_violation(config, debate_case, neg_html, on_event=None, engine=None, used_ids=None):
+    eng = engine or HybridEvidenceEngine(config)
     result = run_evidence_search(
         config=config,
         evaluator_prompt=prompts.topicality_violation_evaluator(),
         eval_agent_prompt=prompts.topicality_violation_eval(),
-        context_message=_neg_ctx(debate_case, neg_html,
+        context_message=_neg_ctx(config, debate_case, neg_html,
             "Formulate a formalized topicality violation."),
         response_model=TopicalityViolationResult,
+        max_iterations=1,
         on_event=on_event,
+        evidence_engine=eng,
+        used_card_ids=used_ids,
     )
     violation = result["cards"][0].get("formalized_topicality_violation", "")
-    neg_html += f"\n<h2>Topicality Violation</h2>\n<div><p>{violation}</p></div>"
+    neg_html += f"\n<h3>Topicality Violation</h3>\n<div><p>{violation}</p></div>"
     return neg_html, violation
 
 
-def add_topicality_reasons_to_prefer(config, debate_case, neg_html, on_event=None):
+def add_topicality_reasons_to_prefer(config, debate_case, neg_html, on_event=None, engine=None, used_ids=None):
+    eng = engine or HybridEvidenceEngine(config)
     result = run_evidence_search(
         config=config,
         evaluator_prompt=prompts.topicality_reasons_evaluator(),
         eval_agent_prompt=prompts.topicality_reasons_eval(),
-        context_message=_neg_ctx(debate_case, neg_html,
+        context_message=_neg_ctx(config, debate_case, neg_html,
             "Generate three reasons to prefer the negative's interpretation."),
         response_model=TopicalityReasonResult,
+        max_iterations=1,
         on_event=on_event,
+        evidence_engine=eng,
+        used_card_ids=used_ids,
     )
     reasons = result["cards"][0].get(
         "detailed_reasons_to_prefer_arguments_as_delivered_in_debate", []
     )
     items = "".join(f"<li>{r}</li>" for r in reasons)
-    neg_html += f"\n<h2>Topicality Reasons to Prefer</h2>\n<div><ol>{items}</ol></div>"
+    neg_html += f"\n<h3>Topicality Reasons to Prefer</h3>\n<div><ol>{items}</ol></div>"
     return neg_html, reasons
 
 
@@ -120,57 +163,65 @@ def add_topicality_reasons_to_prefer(config, debate_case, neg_html, on_event=Non
 # Theory evidence builders
 # ---------------------------------------------------------------------------
 
-def add_theory_interpretation(config, debate_case, neg_html, on_event=None):
+def add_theory_interpretation(config, debate_case, neg_html, on_event=None, engine=None, used_ids=None):
+    eng = engine or HybridEvidenceEngine(config)
     result = run_evidence_search(
         config=config,
         evaluator_prompt=prompts.theory_interpretation_evaluator(),
         eval_agent_prompt=prompts.theory_interpretation_eval(),
-        context_message=_neg_ctx(debate_case, neg_html,
+        context_message=_neg_ctx(config, debate_case, neg_html,
             "Formulate a formalized theory interpretation and find supporting evidence."),
         response_model=TheoryInterpretationResult,
+        max_iterations=1,
         on_event=on_event,
+        evidence_engine=eng,
+        used_card_ids=used_ids,
     )
     card = result["cards"][0]
     interp = card.get("formalized_theory_interpretation", "")
-    doc = get_document_by_id(config.db_path, card["id"])
-    neg_html += (
-        f"\n<h2>Theory Interpretation and Evidence</h2>"
-        f"\n<div><p>{interp}</p></div>"
-        f"\n<div><p>{doc['markup']}</p></div>"
-    )
+    doc = eng.get_card(int(card["id"])) or {"markup": "", "cite": card.get("cite", "")}
+    neg_html += render_debate_card(doc, interp)
     return neg_html, interp, doc
 
 
-def add_theory_violation(config, debate_case, neg_html, on_event=None):
+def add_theory_violation(config, debate_case, neg_html, on_event=None, engine=None, used_ids=None):
+    eng = engine or HybridEvidenceEngine(config)
     result = run_evidence_search(
         config=config,
         evaluator_prompt=prompts.theory_violation_evaluator(),
         eval_agent_prompt=prompts.theory_violation_eval(),
-        context_message=_neg_ctx(debate_case, neg_html,
+        context_message=_neg_ctx(config, debate_case, neg_html,
             "Formulate a formalized theory violation argument."),
         response_model=TheoryViolationResult,
+        max_iterations=1,
         on_event=on_event,
+        evidence_engine=eng,
+        used_card_ids=used_ids,
     )
     violation = result["cards"][0].get("formalized_theory_violation", "")
-    neg_html += f"\n<h2>Theory Violation Argument</h2>\n<div><p>{violation}</p></div>"
+    neg_html += f"\n<h3>Theory Violation Argument</h3>\n<div><p>{violation}</p></div>"
     return neg_html, violation
 
 
-def add_theory_reasons_to_prefer(config, debate_case, neg_html, on_event=None):
+def add_theory_reasons_to_prefer(config, debate_case, neg_html, on_event=None, engine=None, used_ids=None):
+    eng = engine or HybridEvidenceEngine(config)
     result = run_evidence_search(
         config=config,
         evaluator_prompt=prompts.theory_reasons_evaluator(),
         eval_agent_prompt=prompts.theory_reasons_eval(),
-        context_message=_neg_ctx(debate_case, neg_html,
+        context_message=_neg_ctx(config, debate_case, neg_html,
             "Generate three reasons to prefer the negative's theory interpretation."),
         response_model=TheoryReasonResult,
+        max_iterations=1,
         on_event=on_event,
+        evidence_engine=eng,
+        used_card_ids=used_ids,
     )
     reasons = result["cards"][0].get(
         "detailed_reasons_to_prefer_arguments_as_delivered_in_debate", []
     )
     items = "".join(f"<li>{r}</li>" for r in reasons)
-    neg_html += f"\n<h2>Theory Reasons to Prefer</h2>\n<div><ol>{items}</ol></div>"
+    neg_html += f"\n<h3>Theory Reasons to Prefer</h3>\n<div><ol>{items}</ol></div>"
     return neg_html, reasons
 
 
@@ -178,79 +229,79 @@ def add_theory_reasons_to_prefer(config, debate_case, neg_html, on_event=None):
 # Disadvantage evidence builders
 # ---------------------------------------------------------------------------
 
-def add_da_uniqueness(config, debate_case, neg_html, on_event=None):
+def add_da_uniqueness(config, debate_case, neg_html, on_event=None, engine=None, used_ids=None):
+    eng = engine or HybridEvidenceEngine(config)
     result = run_evidence_search(
         config=config,
         evaluator_prompt=prompts.da_uniqueness_evaluator(),
         eval_agent_prompt=prompts.da_uniqueness_eval(),
-        context_message=_neg_ctx(debate_case, neg_html,
-            "Find the best disadvantage uniqueness evidence."),
+        context_message=_neg_ctx(config, debate_case, neg_html,
+            "Find the best disadvantage uniqueness evidence (prefer recent 2025-2026 evidence)."),
         response_model=SingleCardResult,
+        max_iterations=config.evidence_search_max_iterations,
         on_event=on_event,
+        evidence_engine=eng,
+        used_card_ids=used_ids,
     )
-    ev = _parse_card(config, result)
-    neg_html += (
-        f"\n<h2>Disadvantage Uniqueness</h2>"
-        f"\n<div><p>{ev.argument}</p></div>"
-        f"\n<div><p>{ev.doc['markup']}</p></div>"
-    )
+    ev = _parse_card(eng, result)
+    neg_html += render_debate_card(ev.doc, ev.argument)
     return neg_html, ev
 
 
-def add_da_link(config, debate_case, neg_html, on_event=None):
+def add_da_link(config, debate_case, neg_html, on_event=None, engine=None, used_ids=None):
+    eng = engine or HybridEvidenceEngine(config)
     result = run_evidence_search(
         config=config,
         evaluator_prompt=prompts.da_link_evaluator(),
         eval_agent_prompt=prompts.da_link_eval(),
-        context_message=_neg_ctx(debate_case, neg_html,
+        context_message=_neg_ctx(config, debate_case, neg_html,
             "Find the best disadvantage link evidence."),
         response_model=SingleCardResult,
+        max_iterations=config.evidence_search_max_iterations,
         on_event=on_event,
+        evidence_engine=eng,
+        used_card_ids=used_ids,
     )
-    ev = _parse_card(config, result)
-    neg_html += (
-        f"\n<h2>Disadvantage Link</h2>"
-        f"\n<div><p>{ev.argument}</p></div>"
-        f"\n<div><p>{ev.doc['markup']}</p></div>"
-    )
+    ev = _parse_card(eng, result)
+    neg_html += render_debate_card(ev.doc, ev.argument)
     return neg_html, ev
 
 
-def add_da_internal_link(config, debate_case, neg_html, on_event=None):
+def add_da_internal_link(config, debate_case, neg_html, on_event=None, engine=None, used_ids=None):
+    eng = engine or HybridEvidenceEngine(config)
     result = run_evidence_search(
         config=config,
         evaluator_prompt=prompts.da_internal_link_evaluator(),
         eval_agent_prompt=prompts.da_internal_link_eval(),
-        context_message=_neg_ctx(debate_case, neg_html,
+        context_message=_neg_ctx(config, debate_case, neg_html,
             "Find the best disadvantage internal link evidence."),
         response_model=SingleCardResult,
+        max_iterations=1,
         on_event=on_event,
+        evidence_engine=eng,
+        used_card_ids=used_ids,
     )
-    ev = _parse_card(config, result)
-    neg_html += (
-        f"\n<h2>Disadvantage Internal Link</h2>"
-        f"\n<div><p>{ev.argument}</p></div>"
-        f"\n<div><p>{ev.doc['markup']}</p></div>"
-    )
+    ev = _parse_card(eng, result)
+    neg_html += render_debate_card(ev.doc, ev.argument)
     return neg_html, ev
 
 
-def add_da_impact(config, debate_case, neg_html, on_event=None):
+def add_da_impact(config, debate_case, neg_html, on_event=None, engine=None, used_ids=None):
+    eng = engine or HybridEvidenceEngine(config)
     result = run_evidence_search(
         config=config,
         evaluator_prompt=prompts.da_impact_evaluator(),
         eval_agent_prompt=prompts.da_impact_eval(),
-        context_message=_neg_ctx(debate_case, neg_html,
+        context_message=_neg_ctx(config, debate_case, neg_html,
             "Find the best disadvantage impact evidence."),
         response_model=SingleCardResult,
+        max_iterations=1,
         on_event=on_event,
+        evidence_engine=eng,
+        used_card_ids=used_ids,
     )
-    ev = _parse_card(config, result)
-    neg_html += (
-        f"\n<h2>Disadvantage Impact</h2>"
-        f"\n<div><p>{ev.argument}</p></div>"
-        f"\n<div><p>{ev.doc['markup']}</p></div>"
-    )
+    ev = _parse_card(eng, result)
+    neg_html += render_debate_card(ev.doc, ev.argument)
     return neg_html, ev
 
 
@@ -258,57 +309,41 @@ def add_da_impact(config, debate_case, neg_html, on_event=None):
 # Counterplan evidence builders
 # ---------------------------------------------------------------------------
 
-def add_cp_text(config, debate_case, neg_html, on_event=None):
-    result = run_evidence_search(
-        config=config,
-        evaluator_prompt=prompts.cp_text_evaluator(),
-        eval_agent_prompt=prompts.cp_text_eval(),
-        context_message=_neg_ctx(debate_case, neg_html,
-            "Find the best counterplan text."),
-        response_model=CounterplanResult,
-        on_event=on_event,
-    )
-    cp_text = result["cards"][0].get("counterplantext", "")
-    neg_html += f"\n<h2>Counterplan Text</h2>\n<div><p>{cp_text}</p></div>"
-    return neg_html, cp_text
-
-
-def add_cp_solvency(config, debate_case, neg_html, on_event=None):
+def add_cp_solvency(config, debate_case, neg_html, on_event=None, engine=None, used_ids=None):
+    eng = engine or HybridEvidenceEngine(config)
     result = run_evidence_search(
         config=config,
         evaluator_prompt=prompts.cp_solvency_evaluator(),
         eval_agent_prompt=prompts.cp_solvency_eval(),
-        context_message=_neg_ctx(debate_case, neg_html,
+        context_message=_neg_ctx(config, debate_case, neg_html,
             "Find the best counterplan solvency evidence."),
         response_model=SingleCardResult,
+        max_iterations=config.evidence_search_max_iterations,
         on_event=on_event,
+        evidence_engine=eng,
+        used_card_ids=used_ids,
     )
-    ev = _parse_card(config, result)
-    neg_html += (
-        f"\n<h2>Counterplan Solvency</h2>"
-        f"\n<div><p>{ev.argument}</p></div>"
-        f"\n<div><p>{ev.doc['markup']}</p></div>"
-    )
+    ev = _parse_card(eng, result)
+    neg_html += render_debate_card(ev.doc, ev.argument)
     return neg_html, ev
 
 
-def add_cp_net_benefit(config, debate_case, neg_html, on_event=None):
+def add_cp_net_benefit(config, debate_case, neg_html, on_event=None, engine=None, used_ids=None):
+    eng = engine or HybridEvidenceEngine(config)
     result = run_evidence_search(
         config=config,
         evaluator_prompt=prompts.cp_net_benefit_evaluator(),
         eval_agent_prompt=prompts.cp_net_benefit_eval(),
-        context_message=_neg_ctx(debate_case, neg_html,
+        context_message=_neg_ctx(config, debate_case, neg_html,
             "Find the best counterplan net benefit evidence."),
         response_model=SingleCardResult,
         max_iterations=1,
         on_event=on_event,
+        evidence_engine=eng,
+        used_card_ids=used_ids,
     )
-    ev = _parse_card(config, result)
-    neg_html += (
-        f"\n<h2>Counterplan Net Benefit</h2>"
-        f"\n<div><p>{ev.argument}</p></div>"
-        f"\n<div><p>{ev.doc['markup']}</p></div>"
-    )
+    ev = _parse_card(eng, result)
+    neg_html += render_debate_card(ev.doc, ev.argument)
     return neg_html, ev
 
 
@@ -316,60 +351,60 @@ def add_cp_net_benefit(config, debate_case, neg_html, on_event=None):
 # Kritik evidence builders
 # ---------------------------------------------------------------------------
 
-def add_kritik_link(config, debate_case, neg_html, on_event=None):
+def add_kritik_link(config, debate_case, neg_html, on_event=None, engine=None, used_ids=None):
+    eng = engine or HybridEvidenceEngine(config)
     result = run_evidence_search(
         config=config,
         evaluator_prompt=prompts.kritik_link_evaluator(),
         eval_agent_prompt=prompts.kritik_link_eval(),
-        context_message=_neg_ctx(debate_case, neg_html,
+        context_message=_neg_ctx(config, debate_case, neg_html,
             "Find the best kritik link evidence."),
         response_model=SingleCardResult,
+        max_iterations=1,
         on_event=on_event,
+        evidence_engine=eng,
+        used_card_ids=used_ids,
     )
-    ev = _parse_card(config, result)
-    neg_html += (
-        f"\n<h2>Kritik Link</h2>"
-        f"\n<div><p>{ev.argument}</p></div>"
-        f"\n<div><p>{ev.doc['markup']}</p></div>"
-    )
+    ev = _parse_card(eng, result)
+    neg_html += render_debate_card(ev.doc, ev.argument)
     return neg_html, ev
 
 
-def add_kritik_impact(config, debate_case, neg_html, on_event=None):
+def add_kritik_impact(config, debate_case, neg_html, on_event=None, engine=None, used_ids=None):
+    eng = engine or HybridEvidenceEngine(config)
     result = run_evidence_search(
         config=config,
         evaluator_prompt=prompts.kritik_impact_evaluator(),
         eval_agent_prompt=prompts.kritik_impact_eval(),
-        context_message=_neg_ctx(debate_case, neg_html,
+        context_message=_neg_ctx(config, debate_case, neg_html,
             "Find the best kritik impact evidence."),
         response_model=SingleCardResult,
+        max_iterations=1,
         on_event=on_event,
+        evidence_engine=eng,
+        used_card_ids=used_ids,
     )
-    ev = _parse_card(config, result)
-    neg_html += (
-        f"\n<h2>Kritik Impact</h2>"
-        f"\n<div><p>{ev.argument}</p></div>"
-        f"\n<div><p>{ev.doc['markup']}</p></div>"
-    )
+    ev = _parse_card(eng, result)
+    neg_html += render_debate_card(ev.doc, ev.argument)
     return neg_html, ev
 
 
-def add_kritik_rotb(config, debate_case, neg_html, on_event=None):
+def add_kritik_rotb(config, debate_case, neg_html, on_event=None, engine=None, used_ids=None):
+    eng = engine or HybridEvidenceEngine(config)
     result = run_evidence_search(
         config=config,
         evaluator_prompt=prompts.kritik_rotb_evaluator(),
         eval_agent_prompt=prompts.kritik_rotb_eval(),
-        context_message=_neg_ctx(debate_case, neg_html,
+        context_message=_neg_ctx(config, debate_case, neg_html,
             "Find the best kritik role of the ballot evidence."),
         response_model=SingleCardResult,
+        max_iterations=1,
         on_event=on_event,
+        evidence_engine=eng,
+        used_card_ids=used_ids,
     )
-    ev = _parse_card(config, result)
-    neg_html += (
-        f"\n<h2>Kritik Role of the Ballot</h2>"
-        f"\n<div><p>{ev.argument}</p></div>"
-        f"\n<div><p>{ev.doc['markup']}</p></div>"
-    )
+    ev = _parse_card(eng, result)
+    neg_html += render_debate_card(ev.doc, ev.argument)
     return neg_html, ev
 
 
@@ -377,23 +412,22 @@ def add_kritik_rotb(config, debate_case, neg_html, on_event=None):
 # On-case rebuttal
 # ---------------------------------------------------------------------------
 
-def add_on_case_rebuttal(config, debate_case, neg_html, on_event=None):
+def add_on_case_rebuttal(config, debate_case, neg_html, on_event=None, engine=None, used_ids=None):
+    eng = engine or HybridEvidenceEngine(config)
     result = run_evidence_search(
         config=config,
         evaluator_prompt=prompts.on_case_evaluator(),
         eval_agent_prompt=prompts.on_case_eval(),
-        context_message=_neg_ctx(debate_case, neg_html,
-            "Find the best on-case rebuttal evidence. "
-            "Do NOT select a card already refuted."),
+        context_message=_neg_ctx(config, debate_case, neg_html,
+            "Find the best on-case rebuttal evidence. Do NOT select a card already refuted."),
         response_model=SingleCardResult,
+        max_iterations=config.evidence_search_max_iterations,
         on_event=on_event,
+        evidence_engine=eng,
+        used_card_ids=used_ids,
     )
-    ev = _parse_card(config, result)
-    neg_html += (
-        f"\n<h2>On-Case Rebuttal</h2>"
-        f"\n<div><p>{ev.argument}</p></div>"
-        f"\n<div><p>{ev.doc['markup']}</p></div>"
-    )
+    ev = _parse_card(eng, result)
+    neg_html += render_debate_card(ev.doc, ev.argument)
     return neg_html, ev
 
 
@@ -401,67 +435,69 @@ def add_on_case_rebuttal(config, debate_case, neg_html, on_event=None):
 # Position-type dispatchers
 # ---------------------------------------------------------------------------
 
-def _build_topicality(config, debate_case, neg_html, pos, on_event, _retry):
-    """Build a topicality position: interpretation, violation, reasons to prefer."""
+def _build_topicality(config, debate_case, neg_html, pos, on_event, _retry, engine, used_ids):
     neg_html += (
         f"<h2>Topicality: {pos['title']}</h2>\n"
         f"<p>{pos.get('core_argument_summary_as_spoken_outloud_in_debate_round', '')}</p>"
     )
-    neg_html, _, _ = _retry(add_topicality_interpretation, config, debate_case, neg_html, on_event)
-    neg_html, _ = _retry(add_topicality_violation, config, debate_case, neg_html, on_event)
-    neg_html, _ = _retry(add_topicality_reasons_to_prefer, config, debate_case, neg_html, on_event)
+    neg_html, _, _ = _retry(add_topicality_interpretation, config, debate_case, neg_html, on_event, engine, used_ids)
+    neg_html, _ = _retry(add_topicality_violation, config, debate_case, neg_html, on_event, engine, used_ids)
+    neg_html, _ = _retry(add_topicality_reasons_to_prefer, config, debate_case, neg_html, on_event, engine, used_ids)
     return neg_html
 
 
-def _build_theory(config, debate_case, neg_html, pos, on_event, _retry):
-    """Build a theory position: interpretation, violation, reasons to prefer."""
+def _build_theory(config, debate_case, neg_html, pos, on_event, _retry, engine, used_ids):
     neg_html += (
         f"<h2>Theory: {pos['title']}</h2>\n"
         f"<p>{pos.get('core_argument_summary_as_spoken_outloud_in_debate_round', '')}</p>"
     )
-    neg_html, _, _ = _retry(add_theory_interpretation, config, debate_case, neg_html, on_event)
-    neg_html, _ = _retry(add_theory_violation, config, debate_case, neg_html, on_event)
-    neg_html, _ = _retry(add_theory_reasons_to_prefer, config, debate_case, neg_html, on_event)
+    neg_html, _, _ = _retry(add_theory_interpretation, config, debate_case, neg_html, on_event, engine, used_ids)
+    neg_html, _ = _retry(add_theory_violation, config, debate_case, neg_html, on_event, engine, used_ids)
+    neg_html, _ = _retry(add_theory_reasons_to_prefer, config, debate_case, neg_html, on_event, engine, used_ids)
     return neg_html
 
 
-def _build_disadvantage(config, debate_case, neg_html, pos, on_event, _retry):
-    """Build a DA: uniqueness, link, internal link, impact."""
-    neg_html += (
-        f"<h2>Disadvantage: {pos['title']}</h2>\n"
-        f"<p>{pos.get('core_argument_summary_as_spoken_outloud_in_debate_round', '')}</p>"
-    )
-    neg_html, _ = _retry(add_da_uniqueness, config, debate_case, neg_html, on_event)
-    neg_html, _ = _retry(add_da_link, config, debate_case, neg_html, on_event)
-    neg_html, _ = _retry(add_da_internal_link, config, debate_case, neg_html, on_event)
-    neg_html, _ = _retry(add_da_impact, config, debate_case, neg_html, on_event)
+def _build_disadvantage(config, debate_case, neg_html, pos, on_event, _retry, engine, used_ids):
+    da_label = config.debate_format.label("disadvantage", "Disadvantage")
+    neg_html += f"\n<h2>{da_label}: {pos['title']}</h2>"
+    neg_html, _ = _retry(add_da_uniqueness, config, debate_case, neg_html, on_event, engine, used_ids)
+    neg_html, _ = _retry(add_da_link, config, debate_case, neg_html, on_event, engine, used_ids)
+    if config.debate_format.id in ("us_policy", "us_policy_college"):
+        neg_html, _ = _retry(add_da_internal_link, config, debate_case, neg_html, on_event, engine, used_ids)
+    neg_html, _ = _retry(add_da_impact, config, debate_case, neg_html, on_event, engine, used_ids)
     return neg_html
 
 
-def _build_counterplan(config, debate_case, neg_html, pos, on_event, _retry):
-    """Build a CP: text, solvency, net benefit."""
-    cp_text = pos.get("counterplan_text", "")
-    neg_html += (
-        f"<h2>Counterplan: {pos['title']}</h2>\n"
-        f"<p>{pos.get('core_argument_summary_as_spoken_outloud_in_debate_round', '')}</p>\n"
-        f"<h3>Counterplan Text</h3>\n<p>{cp_text}</p>"
+def _build_counterplan(config, debate_case, neg_html, pos, on_event, _retry, engine, used_ids):
+    cp_text = normalize_counterplan_text(
+        pos.get("counterplan_text") or pos.get("core_argument_summary_as_spoken_outloud_in_debate_round", ""),
+        language=config.debate_format.language,
     )
-    neg_html, _ = _retry(add_cp_solvency, config, debate_case, neg_html, on_event)
-    neg_html, _ = _retry(add_cp_net_benefit, config, debate_case, neg_html, on_event)
+    neg_html += (
+        f"\n<h2>Counterplan: {pos['title']}</h2>\n"
+        f"<p class='plan-text'><strong>Counterplan Text:</strong> {cp_text}</p>"
+    )
+    neg_html, _ = _retry(add_cp_solvency, config, debate_case, neg_html, on_event, engine, used_ids)
+    neg_html, _ = _retry(add_cp_net_benefit, config, debate_case, neg_html, on_event, engine, used_ids)
     return neg_html
 
 
-def _build_kritik(config, debate_case, neg_html, pos, on_event, _retry):
-    """Build a K: link, impact, role of the ballot."""
-    alt_text = pos.get("alternative_text", "")
+def _build_kritik(config, debate_case, neg_html, pos, on_event, _retry, engine, used_ids):
+    alt_text = (pos.get("alternative_text") or "").strip()
+    if not alt_text:
+        summary = (pos.get("core_argument_summary_as_spoken_outloud_in_debate_round") or "").strip()
+        alt_text = (
+            f"Reject the affirmative's framing in favor of {pos['title'].lower()}: {summary}"
+            if summary
+            else f"Reject the affirmative plan and its underlying epistemic framework ({pos['title']})."
+        )
     neg_html += (
-        f"<h2>Kritik: {pos['title']}</h2>\n"
-        f"<p>{pos.get('core_argument_summary_as_spoken_outloud_in_debate_round', '')}</p>\n"
-        f"<p><strong>Thus the Alternative:</strong> {alt_text}</p>"
+        f"\n<h2>Kritik: {pos['title']}</h2>\n"
+        f"<p class='plan-text'><strong>Alternative:</strong> {alt_text}</p>"
     )
-    neg_html, _ = _retry(add_kritik_link, config, debate_case, neg_html, on_event)
-    neg_html, _ = _retry(add_kritik_impact, config, debate_case, neg_html, on_event)
-    neg_html, _ = _retry(add_kritik_rotb, config, debate_case, neg_html, on_event)
+    neg_html, _ = _retry(add_kritik_link, config, debate_case, neg_html, on_event, engine, used_ids)
+    neg_html, _ = _retry(add_kritik_impact, config, debate_case, neg_html, on_event, engine, used_ids)
+    neg_html, _ = _retry(add_kritik_rotb, config, debate_case, neg_html, on_event, engine, used_ids)
     return neg_html
 
 
@@ -478,14 +514,17 @@ _POSITION_BUILDERS = {
 # Build full 1NC
 # ---------------------------------------------------------------------------
 
-def build_1nc(config: DebateConfig, debate_case: str, on_event: Callable | None = None) -> tuple[str, dict]:
-    """Build the complete 1NC.
-
-    The negative gets full strategic freedom — it chooses 1-4 off-case
-    positions of any type, then on-case rebuttals are appended.
-
-    Returns (negative_case_html, negative_positions_dict).
-    """
+def build_1nc(
+    config: DebateConfig,
+    debate_case: str,
+    on_event: Callable | None = None,
+    engine: HybridEvidenceEngine | None = None,
+    used_ids: set[int] | None = None,
+) -> tuple[str, dict]:
+    """Build the complete 1NC according to the active format's rules."""
+    eng = engine or HybridEvidenceEngine(config)
+    used = used_ids if used_ids is not None else set()
+    fmt = config.debate_format
 
     def _emit(msg):
         if on_event:
@@ -501,29 +540,29 @@ def build_1nc(config: DebateConfig, debate_case: str, on_event: Callable | None 
         raise last_exc
 
     _emit("Generating negative strategy...")
-    neg_case = _retry(generate_negative_offcase, config, debate_case, on_event)
-    neg_html = ""
+    neg_case = _retry(generate_negative_offcase, config, debate_case, on_event, eng)
+    neg_html = f"<div class='one-nc-section'><h1>{fmt.label('1NC', '1NC')}</h1>\n"
 
     positions = neg_case.get("positions", [])
-    _emit(f"Negative chose {len(positions)} off-case position(s): "
-          + ", ".join(p.get("title", "?") for p in positions))
+    _emit(
+        f"Negative chose {len(positions)} off-case position(s): "
+        + ", ".join(p.get("title", "?") for p in positions)
+    )
 
-    # Build each position using the appropriate dispatcher
     for i, pos in enumerate(positions, 1):
         ptype = pos.get("position_type", "")
         title = pos.get("title", "Unknown")
         builder = _POSITION_BUILDERS.get(ptype)
-
         if builder is None:
             _emit(f"Skipping unknown position type: {ptype}")
             continue
 
         _emit(f"Building {ptype} ({i}/{len(positions)}): {title}...")
-        neg_html = builder(config, debate_case, neg_html, pos, on_event, _retry)
+        neg_html = builder(config, debate_case, neg_html, pos, on_event, _retry, eng, used)
 
-    # On-case rebuttals
     _emit("Building on-case rebuttals...")
     for _ in range(config.on_case_rebuttals):
-        neg_html, _ = _retry(add_on_case_rebuttal, config, debate_case, neg_html, on_event)
+        neg_html, _ = _retry(add_on_case_rebuttal, config, debate_case, neg_html, on_event, eng, used)
 
+    neg_html += "\n</div>"
     return neg_html, neg_case
