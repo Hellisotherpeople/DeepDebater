@@ -16,6 +16,7 @@ import copy
 import json
 import os
 import re
+import threading
 import urllib.error
 import urllib.request
 from typing import Any, TypeVar
@@ -31,6 +32,8 @@ _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORE
 
 # Cache which (base_url, model) endpoints accept strict json_schema vs json_object vs prompt-only
 _SCHEMA_CAPABILITY_CACHE: dict[tuple[str, str], str] = {}
+# Serialize requests to single-threaded mlx_lm.server so concurrent workers never crash Metal generation
+_LOCAL_MLX_LOCK = threading.Lock()
 
 
 def strip_thinking(text: str) -> str:
@@ -284,7 +287,11 @@ class LLMClient:
         for mode in modes_to_try:
             kw = _build_kwargs(mode)
             try:
-                resp = client.chat.completions.create(**kw)
+                if self.provider == "local-mlx":
+                    with _LOCAL_MLX_LOCK:
+                        resp = client.chat.completions.create(**kw)
+                else:
+                    resp = client.chat.completions.create(**kw)
                 if mode != cap:
                     _SCHEMA_CAPABILITY_CACHE[cap_key] = mode
                 return strip_thinking(resp.choices[0].message.content or "")
