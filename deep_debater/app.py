@@ -1,7 +1,8 @@
-"""Textual TUI application for DeepDebater."""
+"""Textual TUI application for DeepDebater 2.0 (format-aware)."""
 
 from __future__ import annotations
 
+import os
 from typing import ClassVar
 
 from textual import work
@@ -9,37 +10,28 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.reactive import reactive
-from textual.widgets import (
-    Footer,
-    Header,
-    Label,
-    RichLog,
-    Static,
-)
+from textual.widgets import Footer, Header, Label, RichLog, Static
 
 from deep_debater.config import DebateConfig
 from deep_debater.debate import DEBATE_STEPS, Debate
 
 
-# ---------------------------------------------------------------------------
-# Step display widget
-# ---------------------------------------------------------------------------
-
 class StepIndicator(Static):
     """Shows a single debate step with status icon."""
 
-    STEP_ICONS = {"pending": "  ", "active": ">>> ", "done": "  ", "error": "  "}
+    STEP_ICONS = {"pending": "○ ", "active": "▶ ", "done": "✓ ", "error": "✗ "}
 
     status = reactive("pending")
     step_name = reactive("")
 
-    def __init__(self, step_name: str, **kwargs):
+    def __init__(self, step_name: str, display_label: str = "", **kwargs):
         super().__init__(**kwargs)
         self.step_name = step_name
+        self.display_label = display_label or step_name
 
     def render(self) -> str:
         icon = self.STEP_ICONS.get(self.status, "  ")
-        return f"{icon}{self.step_name}"
+        return f"{icon}{self.display_label}"
 
     def watch_status(self, new_status: str):
         self.remove_class("pending", "active", "done", "error")
@@ -47,11 +39,11 @@ class StepIndicator(Static):
 
 
 class DebateFlow(VerticalScroll):
-    """Left panel: shows all debate steps with progress indicators."""
+    """Left panel: shows all debate steps for the active format."""
 
     DEFAULT_CSS = """
     DebateFlow {
-        width: 30;
+        width: 34;
         border: solid $primary;
         padding: 1;
     }
@@ -71,15 +63,21 @@ class DebateFlow(VerticalScroll):
     }
     """
 
-    def __init__(self, **kwargs):
+    def __init__(self, config: DebateConfig | None = None, **kwargs):
         super().__init__(**kwargs)
+        self._config = config
         self.indicators: dict[str, StepIndicator] = {}
 
     def compose(self) -> ComposeResult:
+        fmt = self._config.debate_format if self._config else None
+        steps = list(fmt.steps) if fmt else DEBATE_STEPS
         yield Label("[bold]Debate Flow[/bold]")
+        if fmt:
+            yield Label(f"[dim]{fmt.id}[/dim]")
         yield Label("")
-        for step in DEBATE_STEPS:
-            indicator = StepIndicator(step)
+        for step in steps:
+            lbl = fmt.label(step, step) if fmt else step
+            indicator = StepIndicator(step, display_label=lbl)
             self.indicators[step] = indicator
             yield indicator
 
@@ -99,10 +97,6 @@ class DebateFlow(VerticalScroll):
             self.indicators[step].status = "error"
 
 
-# ---------------------------------------------------------------------------
-# Status bar
-# ---------------------------------------------------------------------------
-
 class StatusBar(Static):
     """Shows current activity and sub-step progress."""
 
@@ -120,10 +114,6 @@ class StatusBar(Static):
         return f"[bold]{self.message}[/bold]"
 
 
-# ---------------------------------------------------------------------------
-# Main output panel
-# ---------------------------------------------------------------------------
-
 class OutputPanel(RichLog):
     """Right panel: shows live output of the debate."""
 
@@ -133,10 +123,6 @@ class OutputPanel(RichLog):
     }
     """
 
-
-# ---------------------------------------------------------------------------
-# Topic input screen
-# ---------------------------------------------------------------------------
 
 class TopicInput(Static):
     """Initial screen for entering the debate topic."""
@@ -152,53 +138,40 @@ class TopicInput(Static):
     """
 
     def compose(self) -> ComposeResult:
-        from textual.widgets import Input, Button
+        from textual.widgets import Button, Input
 
-        yield Label("[bold]DeepDebater[/bold] - AI Policy Debate Simulator\n")
+        yield Label("[bold]DeepDebater 2.0[/bold] - AI Policy & Parliamentary Debate Simulator\n")
         yield Label("Enter the debate resolution:")
         yield Input(
-            placeholder="Resolved: The United States should...",
+            placeholder="Resolved: Japan should adopt binding safety regulations for frontier AI...",
             id="topic-input",
         )
         yield Label("")
         yield Button("Start Debate", variant="primary", id="start-btn")
 
 
-# ---------------------------------------------------------------------------
-# Main Application
-# ---------------------------------------------------------------------------
-
 class DeepDebaterApp(App):
-    """The DeepDebater TUI application."""
+    """The DeepDebater 2.0 TUI application."""
 
-    TITLE = "DeepDebater"
-    SUB_TITLE = "AI Policy Debate Simulator"
+    TITLE = "DeepDebater 2.0"
+    SUB_TITLE = "Local + Frontier AI Debate Simulator"
 
     CSS = """
     Screen {
         layout: grid;
         grid-size: 1;
     }
-
     #debate-screen {
         layout: horizontal;
         display: none;
     }
-
     #topic-screen {
         align: center middle;
         height: 100%;
     }
-
     .visible {
         display: block !important;
     }
-
-    DebateFlow {
-        width: 32;
-        min-width: 28;
-    }
-
     #right-panel {
         width: 1fr;
     }
@@ -218,7 +191,6 @@ class DeepDebaterApp(App):
     def compose(self) -> ComposeResult:
         yield Header()
         if self._topic:
-            # Skip topic input, go straight to debate
             yield self._make_debate_screen()
         else:
             yield Vertical(TopicInput(), id="topic-screen")
@@ -227,7 +199,7 @@ class DeepDebaterApp(App):
 
     def _make_debate_screen(self) -> Horizontal:
         return Horizontal(
-            DebateFlow(),
+            DebateFlow(config=self._config),
             Vertical(
                 StatusBar(),
                 OutputPanel(highlight=True, markup=True),
@@ -246,12 +218,11 @@ class DeepDebaterApp(App):
         if event.button.id != "start-btn":
             return
         from textual.widgets import Input
+
         topic_input = self.query_one("#topic-input", Input)
         topic = topic_input.value.strip()
         if not topic:
             return
-
-        # Hide topic screen, show debate screen
         self.query_one("#topic-screen").styles.display = "none"
         screen = self.query_one("#debate-screen")
         screen.add_class("visible")
@@ -259,23 +230,22 @@ class DeepDebaterApp(App):
 
     def _start_debate(self, topic: str):
         if not self._config:
-            import os
             api_key = os.environ.get("OPENAI_API_KEY", "")
-            if not api_key:
-                self.query_one(OutputPanel).write(
-                    "[red]Error: OPENAI_API_KEY not set. "
-                    "Set it as an environment variable or pass a DebateConfig.[/red]"
-                )
-                return
-            self._config = DebateConfig(openai_api_key=api_key)
+            self._config = DebateConfig(
+                openai_api_key=api_key,
+                provider="openai" if api_key else "local-mlx",
+            )
 
         self._debate = Debate(topic=topic, config=self._config)
         self._debate.on_event = self._handle_debate_event
 
         output = self.query_one(OutputPanel)
-        output.write(f"[bold green]Debate Topic:[/bold green] {topic}\n")
-        output.write("[dim]Starting debate...[/dim]\n")
-
+        fmt = self._config.debate_format
+        output.write(f"[bold green]Topic:[/bold green] {topic}")
+        output.write(
+            f"[dim]Format: {fmt.name} | Provider: {self._config.provider} "
+            f"| Model: {self._config.llm_model} | Evidence: {self._config.evidence_mode}[/dim]\n"
+        )
         self._run_debate()
 
     @work(thread=True)
@@ -287,83 +257,58 @@ class DeepDebaterApp(App):
             self.call_from_thread(self._on_debate_error, str(e))
 
     def _handle_debate_event(self, event: dict):
-        """Called from the debate thread when events occur."""
         evt_type = event.get("type", "")
-
         if evt_type == "step_start":
-            step = event.get("step", "")
-            self.call_from_thread(self._update_step_start, step)
-
+            self.call_from_thread(self._update_step_start, event.get("step", ""))
         elif evt_type == "step_complete":
-            step = event.get("step", "")
-            self.call_from_thread(self._update_step_complete, step)
-
+            self.call_from_thread(self._update_step_complete, event.get("step", ""))
         elif evt_type == "step":
-            msg = event.get("message", "")
-            self.call_from_thread(self._update_status, msg)
-
+            self.call_from_thread(self._update_status, event.get("message", ""))
+        elif evt_type == "card_cut":
+            self.call_from_thread(
+                self._log,
+                f"[cyan]Cut {event.get('year')} card:[/cyan] {event.get('cite')} — {event.get('tag', '')[:70]}",
+            )
         elif evt_type == "evidence_found":
-            iteration = event.get("iteration", 0)
             self.call_from_thread(
-                self._log, f"[green]Evidence found (iteration {iteration})[/green]"
+                self._log, f"[green]Evidence approved (iteration {event.get('iteration', 0)})[/green]"
             )
-
-        elif evt_type == "iteration":
-            count = event.get("count", 0)
-            self.call_from_thread(
-                self._log, f"[dim]Search iteration {count}...[/dim]"
-            )
+        elif evt_type == "warning":
+            self.call_from_thread(self._log, f"[yellow]Warning: {event.get('message', '')}[/yellow]")
 
     def _update_step_start(self, step: str):
-        flow = self.query_one(DebateFlow)
-        flow.set_active(step)
-        status = self.query_one(StatusBar)
-        status.message = f"Working on: {step}"
+        self.query_one(DebateFlow).set_active(step)
+        self.query_one(StatusBar).message = f"Working on: {step}"
         output = self.query_one(OutputPanel)
-        output.write(f"\n[bold yellow]{'='*50}[/bold yellow]")
+        output.write(f"\n[bold yellow]{'=' * 50}[/bold yellow]")
         output.write(f"[bold yellow]  {step}[/bold yellow]")
-        output.write(f"[bold yellow]{'='*50}[/bold yellow]\n")
+        output.write(f"[bold yellow]{'=' * 50}[/bold yellow]\n")
 
     def _update_step_complete(self, step: str):
-        flow = self.query_one(DebateFlow)
-        flow.set_done(step)
-        output = self.query_one(OutputPanel)
-        output.write(f"[green]  {step} complete![/green]\n")
+        self.query_one(DebateFlow).set_done(step)
+        self.query_one(OutputPanel).write(f"[green]  {step} complete![/green]\n")
 
     def _update_status(self, msg: str):
-        status = self.query_one(StatusBar)
-        status.message = msg
-        output = self.query_one(OutputPanel)
-        output.write(f"  [dim]{msg}[/dim]")
+        self.query_one(StatusBar).message = msg
+        self.query_one(OutputPanel).write(f"  [dim]{msg}[/dim]")
 
     def _log(self, msg: str):
         self.query_one(OutputPanel).write(f"  {msg}")
 
     def _on_debate_complete(self):
-        status = self.query_one(StatusBar)
-        status.message = "Debate complete!"
+        self.query_one(StatusBar).message = "Debate complete!"
         output = self.query_one(OutputPanel)
         output.write("\n[bold green]" + "=" * 50 + "[/bold green]")
         output.write("[bold green]  DEBATE COMPLETE![/bold green]")
         output.write("[bold green]" + "=" * 50 + "[/bold green]")
-
-        # Save transcript
-        if self._debate:
-            import os
-            os.makedirs(self._config.output_dir, exist_ok=True)
-            path = os.path.join(self._config.output_dir, "debate_transcript.html")
-            with open(path, "w") as f:
-                f.write(self._debate.state.full_transcript)
-            output.write(f"\n[dim]Transcript saved to {path}[/dim]")
+        output.write(f"\n[dim]Outputs saved in {self._config.output_dir}/[/dim]")
 
     def _on_debate_error(self, error: str):
-        status = self.query_one(StatusBar)
-        status.message = "Error!"
-        output = self.query_one(OutputPanel)
-        output.write(f"\n[red bold]Error: {error}[/red bold]")
+        self.query_one(StatusBar).message = "Error!"
+        self.query_one(OutputPanel).write(f"\n[red bold]Error: {error}[/red bold]")
 
 
 def run_app(config: DebateConfig | None = None, topic: str | None = None):
-    """Launch the DeepDebater TUI."""
+    """Launch the DeepDebater 2.0 TUI."""
     app = DeepDebaterApp(config=config, topic=topic)
     app.run()
