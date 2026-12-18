@@ -96,7 +96,7 @@ class DebateConfig:
 
     # Evidence & Strict Full-Article Live Card Cutter settings
     evidence_mode: str = "hybrid"  # "live" | "hybrid" | "duckdb"
-    db_path: str = "debate_evidence_full_buzzhpc.duckdb"
+    db_path: str = "debate_evidence_full.duckdb"
     live_cache_path: str = ""
     current_year: int = field(default_factory=lambda: datetime.date.today().year)
     min_evidence_year: int = 2024
