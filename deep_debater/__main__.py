@@ -79,7 +79,7 @@ def _build_config_from_args(args) -> DebateConfig:
         card_cutter_model=getattr(args, "card_cutter_model", ""),
         card_cut_workers=getattr(args, "card_cutter_workers", 3),
         evidence_mode=getattr(args, "evidence", "hybrid"),
-        db_path=getattr(args, "db", "debate_evidence_full_buzzhpc.duckdb"),
+        db_path=getattr(args, "db", "debate_evidence_full.duckdb"),
         harvest_target_docs=getattr(args, "harvest_docs", 2000),
         pre_cut_tub_size=getattr(args, "tub_size", 0),
         require_full_article=not getattr(args, "allow_abstracts", False),
@@ -367,7 +367,7 @@ def main():
 
     parser.add_argument("--format", default="us_policy_college", help="Format ID or alias (run --list-formats)")
     parser.add_argument("--evidence", default="hybrid", choices=["live", "hybrid", "duckdb"], help="Evidence engine mode")
-    parser.add_argument("--db", default="debate_evidence_full_buzzhpc.duckdb", help="Path to OpenDebateEvidence DuckDB")
+    parser.add_argument("--db", default="debate_evidence_full.duckdb", help="Path to OpenDebateEvidence DuckDB")
     parser.add_argument("--harvest-docs", type=int, default=2000, help="Target number of fresh 2024-2026 docs to politely harvest into local BM25 before 1AC (default: 2000; 0 to skip)")
     parser.add_argument("--tub-size", type=int, default=0, help="Optional extra pre-cut cards up front before 1AC (default: 0 — cut on demand from the 2,000+ BM25 corpus)")
     parser.add_argument("--allow-abstracts", action="store_true", help="Allow snippet/abstract fallback (default: full articles ONLY)")

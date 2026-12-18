@@ -13,9 +13,8 @@ PORT="${2:-8080}"
 # Prefer the newest mlx_lm.server on the machine (supports Qwen3.5 / Qwen3.6 natively)
 MLX_BIN=""
 for cand in \
-  "$(command -v mlx_lm.server 2>/dev/null || true)" \
-  "$HOME/.cache/uv/environments-v2/titan-daemon-"*"/bin/mlx_lm.server" \
-  "$HOME/.venv-vllm-metal/bin/mlx_lm.server"; do
+  "${MLX_LM_SERVER_BIN:-}" \
+  "$(command -v mlx_lm.server 2>/dev/null || true)"; do
   if [[ -n "$cand" && -x "$cand" ]]; then
     MLX_BIN="$cand"
     break
