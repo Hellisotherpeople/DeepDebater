@@ -1,0 +1,45 @@
+cff-version: 1.2.0
+message: "If you use DeepDebater in your research, please cite the paper below."
+title: "A Superpersuasive Autonomous Policy Debating System"
+type: software
+authors:
+  - family-names: "Roush"
+    given-names: "Allen"
+  - family-names: "Gonier"
+    given-names: "Devin"
+  - family-names: "Hines"
+    given-names: "John"
+  - family-names: "Goldfeder"
+    given-names: "Judah"
+  - family-names: "Wyder"
+    given-names: "Philippe Martin"
+  - family-names: "Basu"
+    given-names: "Sanjay"
+  - family-names: "Shwartz-Ziv"
+    given-names: "Ravid"
+repository-code: "https://github.com/Hellisotherpeople/DeepDebater"
+license: "LicenseRef-MITNC-1.0"
+preferred-citation:
+  type: conference-paper
+  title: "A Superpersuasive Autonomous Policy Debating System"
+  authors:
+    - family-names: "Roush"
+      given-names: "Allen"
+    - family-names: "Gonier"
+      given-names: "Devin"
+    - family-names: "Hines"
+      given-names: "John"
+    - family-names: "Goldfeder"
+      given-names: "Judah"
+    - family-names: "Wyder"
+      given-names: "Philippe Martin"
+    - family-names: "Basu"
+      given-names: "Sanjay"
+    - family-names: "Shwartz-Ziv"
+      given-names: "Ravid"
+  collection-title: "AAAI 2026 Workshop on Creative AI for Live Interactive Performances (CLIP)"
+  year: 2026
+  identifiers:
+    - type: other
+      value: "arXiv:2511.17854"
+  url: "https://arxiv.org/abs/2511.17854"
