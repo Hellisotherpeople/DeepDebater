@@ -4,24 +4,29 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "deep-debater"
-version = "0.1.0"
-description = "AI Policy Debate Simulator - A Python TUI library for policy debate"
+version = "2.0.0"
+description = "DeepDebater 2.0 — Local + Frontier AI Debate Simulator, Live 2026 Card Cutter, Multi-Format (US/Japan/Parli), TTS & Talking-Head Avatars"
 requires-python = ">=3.10"
 license = {text = "LicenseRef-MITNC-1.0"}
 dependencies = [
-    "ag2[openai]>=0.6,<1.0",
-    "duckdb>=0.9",
-    "ducksearch>=1.0",
     "pydantic>=2.0",
     "openai>=1.0",
     "textual>=0.40",
     "rich>=13.0",
     "python-docx>=1.0",
+    "numpy>=1.24",
+    "pillow>=10.0",
+    "opencv-python-headless>=4.8",
+    "pypdf>=4.0",
 ]
 
 [project.optional-dependencies]
-tts = [
-    "pydub>=0.25",
+duckdb = [
+    "duckdb>=0.9",
+    "ducksearch>=1.0",
+]
+pdf = [
+    "pypdf>=4.0",
 ]
 dev = [
     "pytest>=7.0",
