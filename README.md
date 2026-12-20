@@ -1,10 +1,31 @@
 # DeepDebater
 
-A Python TUI library for fully automated, AI-driven competitive policy debate simulation.
+A Python TUI library for fully automated, AI-driven competitive policy debate simulation (AAAI 2026 CLIP; [arXiv:2511.17854](https://arxiv.org/abs/2511.17854)).
 
 DeepDebater uses multi-agent orchestration (via [AG2](https://docs.ag2.ai/)) to simulate a complete policy debate round: both teams research evidence from a DuckDB database, construct cases, cross-examine each other, deliver rebuttals, and a judge renders a decision with a detailed RFD.
 
 ## Quick Start
+
+### Run directly with `uvx`
+
+```bash
+export OPENAI_API_KEY="sk-..."
+
+# Launch the interactive TUI without cloning
+uvx --from git+https://github.com/Hellisotherpeople/DeepDebater deep-debater
+
+# Headless mode with a preset topic
+uvx --from git+https://github.com/Hellisotherpeople/DeepDebater deep-debater --headless "Resolved: The US should go to Mars"
+```
+
+### Local development
+
+```bash
+uv run deep-debater --help
+uv run pytest
+```
+
+Or with `pip`:
 
 ```bash
 pip install -e ".[tts]"
@@ -161,4 +182,4 @@ The original Jupyter notebook (`debate_case_creation_to_distribute.ipynb`) is pr
 
 ## License
 
-MIT
+See [LICENSE](LICENSE).

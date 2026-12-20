@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "deep-debater"
 version = "0.1.0"
 description = "AI Policy Debate Simulator - A Python TUI library for policy debate"
+readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "LicenseRef-MITNC-1.0"}
 dependencies = [
@@ -23,6 +24,12 @@ dependencies = [
 tts = [
     "pydub>=0.25",
 ]
+dev = [
+    "pytest>=7.0",
+    "ruff>=0.1",
+]
+
+[dependency-groups]
 dev = [
     "pytest>=7.0",
     "ruff>=0.1",
